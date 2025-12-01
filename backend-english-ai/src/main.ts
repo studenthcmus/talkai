@@ -12,7 +12,7 @@ async function bootstrap() {
   app.enableCors({
     origin: [
       'http://localhost:5173',
-      'https://talkai.vercel.app',
+      'https://talkai-rho.vercel.app',
       'https://talkai-*.vercel.app', // Allow preview deployments
       process.env.FRONTEND_URL,
     ].filter(Boolean),
