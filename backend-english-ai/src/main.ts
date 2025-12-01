@@ -1,9 +1,16 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { join } from 'path';
 import compression from 'compression';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  
+  // Serve static files for audio
+  app.useStaticAssets(join(__dirname, '..', 'uploads'), {
+    prefix: '/uploads/',
+  });
   
   // 🔥 OPTIMIZATION: Enable gzip compression for responses
   app.use(compression());
@@ -13,9 +20,8 @@ async function bootstrap() {
     origin: [
       'http://localhost:5173',
       'https://talkai-rho.vercel.app',
-      'https://talkai-*.vercel.app', // Allow preview deployments
-      process.env.FRONTEND_URL,
-    ].filter(Boolean),
+      process.env.FRONTEND_URL || '',
+    ].filter(url => url !== ''),
     credentials: true,
   });
   

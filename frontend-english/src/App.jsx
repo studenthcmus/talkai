@@ -1,13 +1,24 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import './App.css';
+import Auth from './Auth';
+import Shadowing from './Shadowing';
 // Import Icons
-import { FaMicrophone, FaStop, FaRobot, FaUser, FaVolumeUp } from 'react-icons/fa';
+import { FaMicrophone, FaStop, FaRobot, FaUser, FaVolumeUp, FaCog, FaSignOutAlt, FaComments, FaBookOpen } from 'react-icons/fa';
 
 // 🔥 OPTIMIZATION: Create axios instance with request timeout and retry logic
 const api = axios.create({
   timeout: 30000, // 30s timeout
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000',
+});
+
+// 🔥 Add JWT token to requests
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('access_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
 });
 
 // 🔥 OPTIMIZATION: Add retry interceptor
@@ -24,6 +35,9 @@ api.interceptors.response.use(
       await new Promise(resolve => setTimeout(resolve, 1000 * config.__retryCount));
       return api(config);
     }
+    
+    // Don't auto-reload on 401, let App handle via user state
+    
     return Promise.reject(error);
   }
 );
@@ -58,18 +72,90 @@ const MessageBubble = React.memo(({ msg, onSpeak, renderIPA }) => (
 ));
 
 function App() {
+  const [user, setUser] = useState(() => {
+    const savedUser = localStorage.getItem('user');
+    const token = localStorage.getItem('access_token');
+    // Only restore user if we have both user data and token
+    return (savedUser && token) ? JSON.parse(savedUser) : null;
+  });
   const [threadId] = useState(() => 'user-' + Math.random().toString(36).substr(2, 9));
   const [messages, setMessages] = useState([
     { role: 'ai', text: "Hello! I'm your AI Coach. Press the microphone to start practicing! 🎙️" }
   ]);
   const [isRecording, setIsRecording] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [selectedVoice, setSelectedVoice] = useState(null);
+  const [availableVoices, setAvailableVoices] = useState([]);
+  const [showSettings, setShowSettings] = useState(false);
+  const [currentPage, setCurrentPage] = useState('chat'); // 'chat' or 'shadowing'
+
+  const [authChecking, setAuthChecking] = useState(true);
+  
+  const handleLogin = async (data) => {
+    if (!data || !data.access_token || !data.user) {
+      console.error('Invalid login data:', data);
+      return;
+    }
+    
+    try {
+      console.log('🔐 Saving token to localStorage...');
+      localStorage.setItem('access_token', data.access_token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      console.log('✅ Token saved:', data.access_token.substring(0, 30) + '...');
+      
+      // Small delay to ensure localStorage is updated
+      await new Promise(resolve => setTimeout(resolve, 100));
+      
+      setUser(data.user);
+      console.log('✅ User state updated');
+    } catch (error) {
+      console.error('Error in handleLogin:', error);
+    }
+  };
+  
+  const handleLogout = () => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('user');
+    setUser(null);
+    setMessages([{ role: 'ai', text: "Hello! I'm your AI Coach. Press the microphone to start practicing! 🎙️" }]);
+  };
   
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
   const abortControllerRef = useRef(new AbortController());
   const speechSynthesisRef = useRef(null);
+  const selectedVoiceRef = useRef(null);
+
+  // 🔥 Load available voices
+  useEffect(() => {
+    const loadVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      const englishVoices = voices.filter(voice => voice.lang.startsWith('en'));
+      setAvailableVoices(englishVoices);
+      if (englishVoices.length > 0 && !selectedVoice) {
+        // Set default voice (prefer US English)
+        const defaultVoice = englishVoices.find(v => v.lang === 'en-US') || englishVoices[0];
+        setSelectedVoice(defaultVoice);
+        selectedVoiceRef.current = defaultVoice;
+      }
+    };
+    
+    loadVoices();
+    if (window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+  }, [selectedVoice]);
+
+  // 🔥 Update ref when selectedVoice changes
+  useEffect(() => {
+    selectedVoiceRef.current = selectedVoice;
+  }, [selectedVoice]);
+
+  // Set auth checking to false after user state is determined
+  useEffect(() => {
+    setAuthChecking(false);
+  }, [user]);
 
   // 🔥 OPTIMIZATION: Auto-scroll with passive event listener
   useEffect(() => {
@@ -83,6 +169,9 @@ function App() {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.9; // Slightly slower for clarity
+    if (selectedVoiceRef.current) {
+      utterance.voice = selectedVoiceRef.current;
+    }
     window.speechSynthesis.speak(utterance);
     speechSynthesisRef.current = utterance;
   }, []);
@@ -228,6 +317,11 @@ function App() {
     } catch (error) {
       if (error.code !== 'ECONNABORTED') {
         console.error(error);
+        setMessages(prev => [...prev, { 
+          role: 'ai', 
+          text: "Sorry, I couldn't process that." 
+        }]);
+      } else {
         setMessages(prev => [...prev, { role: 'ai', text: "Oops! Something went wrong. Please try again." }]);
       }
     } finally {
@@ -235,18 +329,147 @@ function App() {
     }
   }, [threadId, speakText]);
 
+  // Show loading while checking auth
+  if (authChecking) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#0a0e27',
+        color: 'white',
+        fontSize: '1.2rem'
+      }}>
+        Loading...
+      </div>
+    );
+  }
+
+  // Show auth screen if not logged in
+  if (!user) {
+    return <Auth onLogin={handleLogin} />;
+  }
+
+  // Show Shadowing page if selected
+  if (currentPage === 'shadowing') {
+    return (
+      <div style={{ minHeight: '100vh', width: '100%' }}>
+        {/* Navigation Bar */}
+        <div className="nav-bar">
+          <h2 className="nav-logo">🎙️ English Coach AI</h2>
+          <div className="nav-links">
+            <button 
+              className="nav-btn"
+              onClick={() => setCurrentPage('chat')}
+            >
+              <FaComments /> Chat
+            </button>
+            <button 
+              className="nav-btn active"
+              onClick={() => setCurrentPage('shadowing')}
+            >
+              <FaBookOpen /> Shadowing
+            </button>
+          </div>
+          <div className="nav-user">
+            <span className="user-name">👤 {user.name}</span>
+            <button className="logout-btn" onClick={handleLogout}>
+              🚪 Logout
+            </button>
+          </div>
+        </div>
+        <Shadowing />
+      </div>
+    );
+  }
+
   return (
     <div className="chat-container">
+      {/* Navigation Bar */}
+      <div className="nav-bar">
+        <h2 className="nav-logo">🎙️ English Coach AI</h2>
+        <div className="nav-links">
+          <button 
+            className="nav-btn active"
+            onClick={() => setCurrentPage('chat')}
+          >
+            <FaComments /> Chat
+          </button>
+          <button 
+            className="nav-btn"
+            onClick={() => setCurrentPage('shadowing')}
+          >
+            <FaBookOpen /> Shadowing
+          </button>
+        </div>
+        <div className="nav-user">
+          <span className="user-name">👤 {user.name}</span>
+          <button className="logout-btn" onClick={handleLogout}>
+            🚪 Logout
+          </button>
+        </div>
+      </div>
+
       {/* HEADER */}
       <div className="chat-header">
         <div className="avatar ai-avatar"><FaRobot /></div>
         <div className="header-title">
-          <h2>English Coach AI</h2>
-          <div style={{display:'flex', alignItems:'center', gap:'5px', fontSize:'0.8rem', color:'#6b7280'}}>
-            <div className="status-dot"></div> Online
+          <h2>AI Chat Coach</h2>
+          <div style={{display:'flex', alignItems:'center', gap:'8px', fontSize:'0.8rem', color:'rgba(255, 255, 255, 0.9)'}}>
+            <div style={{display:'flex', alignItems:'center', gap:'5px'}}>
+              <div className="status-dot"></div> Online
+            </div>
           </div>
         </div>
+        <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
+          <button 
+            className="settings-btn voice-settings-btn" 
+            onClick={() => setShowSettings(!showSettings)} 
+            title="Voice Settings"
+          >
+            ⚙️
+          </button>
+          <button 
+            className="settings-btn logout-btn" 
+            onClick={handleLogout} 
+            title="Logout"
+          >
+            🚪
+          </button>
+        </div>
       </div>
+
+      {/* VOICE SETTINGS PANEL */}
+      {showSettings && (
+        <div className="settings-panel">
+          <h3>🎤 AI Voice Settings</h3>
+          <div className="voice-selector">
+            <label>Choose AI Voice:</label>
+            <select 
+              value={selectedVoice?.name || ''}
+              onChange={(e) => {
+                const voice = availableVoices.find(v => v.name === e.target.value);
+                setSelectedVoice(voice);
+              }}
+            >
+              {availableVoices.map((voice, idx) => (
+                <option key={idx} value={voice.name}>
+                  {voice.name} ({voice.lang})
+                </option>
+              ))}
+            </select>
+          </div>
+          {selectedVoice && (
+            <button 
+              className="test-voice-btn"
+              onClick={() => speakText("Hello! This is how I sound.")}
+            >
+              🔊 Test Voice
+            </button>
+          )}
+        </div>
+      )}
 
       {/* MESSAGES LIST */}
       <div className="messages-area">

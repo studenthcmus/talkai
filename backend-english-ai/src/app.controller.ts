@@ -1,13 +1,16 @@
-import { Controller, Post, UploadedFile, UseInterceptors, Body } from '@nestjs/common';
+import { Controller, Post, UploadedFile, UseInterceptors, Body, UseGuards } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AppService } from './app.service';
 import { diskStorage } from 'multer';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { CurrentUser } from './auth/current-user.decorator';
 
 @Controller('api')
 export class AppController {
   constructor(private readonly appService: AppService) {}
 
   @Post('chat')
+  @UseGuards(JwtAuthGuard)
   @UseInterceptors(FileInterceptor('audio', {
     storage: diskStorage({
       destination: './uploads',
@@ -16,10 +19,11 @@ export class AppController {
   }))
   async chat(
     @UploadedFile() file: Express.Multer.File,
-    @Body('threadId') threadId: string // <--- Đã đổi thành threadId
+    @Body('threadId') threadId: string,
+    @CurrentUser() user: any,
   ) {
-    // Nếu client quên gửi ID, ta tạo tạm 1 cái mặc định
-    const id = threadId || 'session-mac-dinh';
-    return this.appService.chatWithAudio(file.path, id);
+    // Link chat với user đã authenticated
+    const id = threadId || `${user.userId}-${Date.now()}`;
+    return this.appService.chatWithAudio(file.path, id, user.userId);
   }
 }

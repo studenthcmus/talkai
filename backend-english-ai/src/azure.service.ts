@@ -177,4 +177,27 @@ export class AzureSpeechService {
       .map(w => w.Word)
       .slice(0, 5); // Top 5 words with weak stress
   }
+
+  // Transcribe audio without reference text (for shadowing)
+  async transcribeAudio(audioPath: string): Promise<any> {
+    const speechConfig = sdk.SpeechConfig.fromSubscription(
+      this.configService.get<string>('AZURE_SPEECH_KEY')!,
+      this.configService.get<string>('AZURE_SPEECH_REGION')!
+    );
+
+    const audioConfig = sdk.AudioConfig.fromWavFileInput(fs.readFileSync(audioPath));
+    const recognizer = new sdk.SpeechRecognizer(speechConfig, audioConfig);
+
+    return new Promise((resolve, reject) => {
+      recognizer.recognizeOnceAsync((result) => {
+        recognizer.close();
+
+        if (result.reason === sdk.ResultReason.RecognizedSpeech) {
+          resolve({ text: result.text });
+        } else {
+          reject(new Error('Speech recognition failed'));
+        }
+      });
+    });
+  }
 }

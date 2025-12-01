@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import { AzureSpeechService } from './azure.service';
 import { IPAService } from './ipa.service';
+import { UserService } from './user/user.service';
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { StateGraph, MessagesAnnotation, MemorySaver } from "@langchain/langgraph";
@@ -26,7 +27,8 @@ export class AppService {
   constructor(
     private configService: ConfigService,
     private azureService: AzureSpeechService,
-    private ipaService: IPAService
+    private ipaService: IPAService,
+    private userService: UserService,
   ) {
     const apiKey = this.configService.get<string>('GEMINI_API_KEY');
     if (!apiKey) throw new Error("Chưa có API Key");
@@ -116,8 +118,9 @@ export class AppService {
     }
   }
 
-  async chatWithAudio(filePath: string, threadId: string): Promise<any> {
+  async chatWithAudio(filePath: string, threadId: string, userId?: string): Promise<any> {
     try {
+
       // 🔥 OPTIMIZATION: Use async file reading instead of sync
       const audioFile = await this.readAudioFileAsync(filePath);
       const audioBase64 = audioFile.toString('base64');
@@ -276,7 +279,7 @@ export class AppService {
         pronunciation_detail: azureResult,
         // 🔥 NEW: IPA transcriptions
         user_ipa: userIPA,
-        ai_ipa: aiIPA
+        ai_ipa: aiIPA,
       };
 
       console.log("📊 Final Result:", JSON.stringify(result, null, 2));
@@ -286,4 +289,5 @@ export class AppService {
       throw error;
     }
   }
+
 }
